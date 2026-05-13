@@ -1,0 +1,24 @@
+Extiende la aplicación APEX del Nivel 4 añadiendo una página de Asistente de Fútbol con IA impulsada por Oracle Select AI y OCI Generative AI (Meta Llama 3.3 70B Instruct).
+
+Oracle Select AI docs (https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/select-ai-about.html)
+OCI Generative AI documentation (https://docs.oracle.com/en-us/iaas/Content/generative-ai/home.htm)
+
+Los usuarios escriben una pregunta en lenguaje natural como:
+
+    ¿Cuántos partidos ha jugado España?
+
+    ¿Quién marcó más goles en la Copa del Mundo?
+
+El sistema genera y ejecuta automáticamente SQL contra el esquema WORLDCUP, devolviendo los resultados como un informe de APEX.
+
+Pasos obligatorios: 
+
+    Crear OCI API Key (Identity & Security > Domain).
+    Conceder al usuario WORLDCUP permiso de ejecución sobre DBMS_CLOUD_AI.
+    Crear credencial OCI en ADB (DBMS_CLOUD).
+    Crear perfil de Select AI con Meta Llama 3.3 70B.
+    Añadir una página en blanco de APEX 'AI Football Assistant' con un área de texto PROMPT y una región de informe clásico. 
+
+El token se obtiene entregando capturas de pantalla, vídeo demo (3-5 min) y 5 pares de preguntas y respuestas de ejemplo por correo electrónico al equipo Oracle Enseña - programa-enseña_mb@oracle.com
+
+

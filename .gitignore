@@ -1,0 +1,38 @@
+# Credentials and wallets
+wallet/
+*.zip
+contraseña*.txt
+*password*.txt
+*passwd*.txt
+*.pem
+*.key
+
+# Videos (large files)
+*.mp4
+*.mov
+*.avi
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Large model artifacts (if they exceed GitHub limits)
+# Uncomment if needed:
+# *.joblib
