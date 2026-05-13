@@ -1,57 +1,75 @@
 # Machine Learning World Cup Predictor
 
-Este proyecto nació del [Oracle Hackathon 4.0](https://oracle.com) — concretamente del **Reto 5 de Machine Learning** — y acabó convirtiéndose en un predictor de resultados de partidos internacionales que ronda el **60% de accuracy** en la predicción de victoria local / empate / victoria visitante.
+Este proyecto nació del **Oracle Hackathon 4.0**, concretamente del Reto 5 de Machine Learning. El objetivo era predecir resultados de partidos internacionales: victoria local (**H**), empate (**D**) o victoria visitante (**A**).
 
-Para ponerlo en contexto: los benchmarks públicos más conocidos (IBM Watson para el Mundial 2018, FiveThirtyEight SPI) se mueven entre el 55% y el 58%. Así que estamos en el rango alto de lo que se ha publicado abiertamente, sin usar datos de plantilla ni cuotas de apuestas.
+Rondamos el **60% de accuracy** en test. Para que te hagas una idea, IBM Watson quedó en ~55% para el Mundial 2018 y FiveThirtyEight SPI suele moverse entre 55% y 58%. Conseguimos estar en la parte alta de lo público sin usar datos de plantilla ni cuotas de apuestas.
 
 ---
 
 ## Qué hace
 
-Predice el resultado de un partido de fútbol internacional antes de que se juegue, usando únicamente información que existía **antes** del encuentro. Tres clases:
+Predice el resultado de un partido antes de que empiece, usando únicamente información disponible en ese momento. No mira el futuro. No usa alineaciones. No usa lesiones.
 
-- **H** — gana el local
-- **D** — empate
-- **A** — gana el visitante
+La clave está en cómo se construyen las features: recorre cronológicamente ~49.000 partidos y, para cada fila, solo usa lo que ya se sabía entonces. Si calculas el win% de un equipo mezclando partidos de 1980 y 2024, estás filtrando información del futuro — y el modelo aprende patrones falsos.
 
-La gracia está en cómo se construyen las features. No vale mirar el historial completo de un equipo y calcular su win% con partidos de 1980 y 2024 mezclados; eso sería *data leakage* puro. En su lugar, el modelo recorre cronológicamente los ~49.000 partidos y, para cada fila, solo usa lo que sabía en ese momento exacto.
+### Distribución histórica de resultados
+
+![Distribución de resultados](01_distribucion_resultados.png)
+
+La ventaja de local es real: ~49% de victorias locales vs. ~28% de visitantes. Pero no basta con predecir siempre local; el modelo tiene que encontrar cuándo el visitante tiene opciones.
 
 ---
 
 ## De dónde salen los datos
 
-- **Oracle Autonomous Database** (`MATCH_RESULTS`, `VW_TEAM_STATISTICS`): ~49.000 partidos internacionales desde 1872, con goles, torneo, sede, etc.
-- **Ranking FIFA histórico** (dataset público, Dic 1992 – Sep 2024): 67.000 entradas mensuales que se integran con `merge_asof` para evitar filtrar información del futuro.
-
-Los scripts de experimentación (`exp_fase_a.py`, `exp_fase_b.py`, `exp_fase_c.py`) muestran la evolución del pipeline: desde features internas básicas hasta el ensemble final con XGBoost y LightGBM.
+- **Oracle Autonomous Database** (`MATCH_RESULTS`, `VW_TEAM_STATISTICS`): ~49.000 partidos internacionales desde 1872.
+- **Ranking FIFA histórico** (dataset público, dic 1992 – sep 2024): 67.000 entradas mensuales integradas con `merge_asof` para que cada partido solo vea el ranking publicado antes de su fecha.
 
 ---
 
-## Feature engineering (lo que realmente mueve la aguja)
+## Feature engineering
 
-El modelo no usa estadísticas de jugadores ni alineaciones. Se queda con señales derivadas del propio historial de resultados, pero calculadas con cuidado temporal:
+El modelo trabaja con señales derivadas del propio historial de resultados, calculadas con cuidado temporal:
 
 - **ELO pre-partido** con ajuste por margen de goles (`log(1 + diff)`). También ELO separado para local y visitante.
 - **Forma reciente** (últimos 20 partidos) con media exponencial ponderada (`decay = 0.85`).
-- **Pythagorean expectation** (Bill James adaptado a fútbol): estima la fuerza real de un equipo por su ratio GF/GC.
-- **Goles ajustados por calidad del rival**: marcar 3 a Brasil pesa más que 3 a San Marino.
-- **Head-to-head** (últimos 10 enfrentamientos directos).
-- **Fatiga / descanso**: días desde el último partido de cada selección.
-- **Ranking FIFA**: puntos y posición publicados **antes** de la fecha del partido.
-- **Contexto del partido**: cancha neutral, amistoso vs. competición oficial, peso del torneo (Mundial = 3, eliminatoria = 2, etc.).
+- **Pythagorean expectation** (Bill James adaptado a fútbol): fuerza real por ratio GF/GC.
+- **Goles ajustados por calidad del rival**: marcar 3 a Brasil cuenta más que 3 a San Marino.
+- **Head-to-head** (últimos 10 enfrentamientos).
+- **Fatiga / descanso**: días desde el último partido.
+- **Ranking FIFA**: puntos y posición publicados **antes** del partido.
+- **Contexto del partido**: cancha neutral, amistoso vs. competición oficial, peso del torneo.
 
-En total salen **~47 features**. Las más importantes según Random Forest suelen ser `delta_elo`, `delta_fifa_pts` y `delta_form_gd`.
+En total: **~47 features**. Las más importantes según Random Forest suelen ser `delta_elo`, `delta_fifa_pts` y `delta_form_gd`.
+
+### Top selecciones por ELO final
+
+![Top equipos por ELO](03_elo_final.png)
+
+Spain y Argentina encabezan el ranking ELO del dataset completo. ELO home/away separado permite capturar que algunos equipos rinden distinto fuera de casa.
 
 ---
 
-## Cómo se entrena (y por qué no se colapsa en overfitting)
+## Cómo se entrena (y por qué no colapsa en overfitting)
 
-El fútbol es un problema temporal: los datos de 2024 no sirven para entrenar un modelo que luego prediga 2010. Por eso:
+El fútbol es temporal: los datos de 2024 no sirven para entrenar un modelo que prediga 2010. Por eso:
 
-1. **Split temporal 80/20** — no aleatorio. Los partidos antiguos entrenan, los recientes testean. Eso simula la vida real: no sabes el futuro cuando predices.
-2. **TimeSeriesSplit CV (5 folds)** — en el tuning de hiperparámetros cada fold respeta la cronología; nunca se mezcla pasado y futuro dentro del mismo fold.
-3. **Gap train-test controlado**. Si la accuracy en train se dispara respecto a test, el modelo está memorizando. Aquí el gap se mantiene por debajo de ~10 puntos porcentuales, lo que indica generalización real.
-4. **Ensemble de modelos diversos**: Random Forest (bagging), HistGradientBoosting (boosting con regularización L2) y XGBoost. El VotingClassifier (soft voting) promedia probabilidades y reduce varianza respecto a cualquiera de ellos por separado.
+1. **Split temporal 80/20** — no aleatorio. Partidos antiguos para entrenar, recientes para testear.
+2. **TimeSeriesSplit CV (5 folds)** — en el tuning, cada fold respeta la cronología. Nunca se mezcla pasado y futuro.
+3. **Gap train-test controlado**. Si la accuracy de train se dispara respecto a test, el modelo está memorizando. Aquí el gap se mantiene bajo ~10pp.
+4. **Ensemble de modelos diversos**: Random Forest (bagging), HistGradientBoosting (boosting con L2) y XGBoost. Soft voting promedia probabilidades y reduce varianza.
+
+### Matriz de confusión
+
+![Matriz de confusión](04_confusion_matrix.png)
+
+Victorias locales (H) y visitantes (A) se predicen razonablemente. Los **empates (D)** son el dolor de cabeza universal en predicción deportiva: dependen de táctica del día, motivación, clima — cosas que no capturan estadísticas históricas agregadas.
+
+### Feature importance
+
+![Importancia de variables](05_feature_importance.png)
+
+`delta_elo` y `delta_fifa_pts` dominan, lo cual tiene sentido: la diferencia de fuerza entre los dos equipos es la señal más potente. Las interacciones (ELO × descanso, momentum × H2H) aportan pero con menor peso individual.
 
 ---
 
@@ -65,7 +83,17 @@ El fútbol es un problema temporal: los datos de 2024 no sirven para entrenar un
 | **Nuestro ensemble (RF + GBM + XGB)** | **~60%** |
 | SOTA académico (con plantilla + odds) | 58–62% |
 
-El punto débil universal: los **empates**. Son la clase más difícil porque dependen de factores situacionales (táctica del día, motivación, clima) que no se capturan con estadísticas históricas agregadas. Aunque usamos `class_weight='balanced'` para que el modelo no los ignore, la precisión en empates sigue siendo la más baja de las tres clases.
+### Comparativa con benchmarks
+
+![Benchmarks](06_benchmarks.png)
+
+Superamos los benchmarks públicos conocidos y nos situamos al nivel del estado del arte académico, a pesar de no usar datos de plantilla ni cuotas de mercado.
+
+### Curvas ROC multiclase
+
+![Curvas ROC](06_roc_curves.png)
+
+AUC > 0.70 para H y A; el empate (D) arrastra la macro-AUC por la razón de siempre: es el evento más ruidoso y menos predecible con historial puro.
 
 ---
 
@@ -76,13 +104,6 @@ El punto débil universal: los **empates**. Son la clase más difícil porque de
 ├── Reto5_ML_Notebook.py         # Versión .py del notebook (ejecutable)
 ├── run_and_package.py           # Script para ejecutar en local y generar el .ipynb
 ├── reto5_voting_model.joblib    # Modelo entrenado + metadata
-├── exp_fase_a.py                # Fase A: features internas (ELO, forma, H2H)
-├── exp_fase_b.py                # Fase B: + ranking FIFA externo (merge_asof)
-├── exp_fase_c.py                # Fase C: XGBoost, LightGBM, stacking
-├── exp_fase_c_fast.py           # Fase C rápida: solo XGB + LGBM
-├── exp_fase_c_serial.py         # Fase C serial (sin CV paralela)
-├── exp_voting_xgb.py            # Pruebas de Voting con distintos pesos
-├── exp_xgb_final.py             # Evaluación final de XGBoost + TSCV
 ├── datasets/                    # Datasets públicos (results.csv, etc.)
 ├── 01_distribucion_resultados.png
 ├── 02_top_equipos.png
@@ -90,8 +111,7 @@ El punto débil universal: los **empates**. Son la clase más difícil porque de
 ├── 04_confusion_matrix.png
 ├── 05_feature_importance.png
 ├── 06_benchmarks.png
-├── 06_roc_curves.png
-└── Captura*.png                 # Screenshots de la app APEX integrada (Reto 6)
+└── 06_roc_curves.png
 ```
 
 ---
@@ -130,12 +150,14 @@ joblib
 
 ## Nota sobre credenciales
 
-El notebook original se conecta a una **Oracle Autonomous Database** mediante wallet + credenciales interactivas (`getpass`). Para ejecutarlo en local sin intervención, `run_and_package.py` genera una versión temporal con paths y passwords hardcodeados, ejecuta el notebook, y restaura la versión segura para entrega. **Los wallets y credenciales no están incluidos en este repo** por obvias razones.
+El notebook original se conecta a una **Oracle Autonomous Database** mediante wallet + credenciales interactivas (`getpass`). `run_and_package.py` genera una versión temporal con paths y passwords hardcodeados, ejecuta el notebook, y restaura la versión segura para entrega. **Los wallets y credenciales no están incluidos en este repo.**
 
 ---
 
 ## Sobre este proyecto
 
-Fue parte del Oracle Hackathon 4.0, donde pasamos por varios retos consecutivos: base de datos autónoma, APEX, ML y GenAI. Este repo concentra el trabajo del **Reto 5 (ML)** y parte del **Reto 6 (integración APEX + SelectAI)**. Si algo de aquí te sirve para tu propio predictor deportivo, adelante; solo ten cuidado con el *data leakage* temporal. Es más fácil de introducir de lo que parece, y arruina cualquier benchmark.
+Formó parte del Oracle Hackathon 4.0. El reto consistía en construir un pipeline completo de ML sobre datos reales de la ADB, con énfasis en evitar data leakage temporal — una trampa más común de lo que parece en competiciones deportivas.
 
-Si encuentras algún bug o se te ocurre una feature que mejore la accuracy en empates, abre un issue. Los empates siguen siendo el caballo de batalla.
+Si te sirve algo para tu propio predictor, adelante. Solo ten cuidado con el data leakage. Es fácil de meter sin darse cuenta, y arruina cualquier benchmark.
+
+Si encuentras un bug o se te ocurre alguna feature que mejore la predicción de empates, abre un issue. Esa sigue siendo la asignatura pendiente.
